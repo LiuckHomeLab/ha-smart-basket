@@ -11,7 +11,10 @@ permessi famiglia/personale applicati lato server.
 
 - **Card `custom:smart-basket-card`**: tessere colorate con icona per articolo,
   tocco = comprato/rimetti in lista, pressione lunga = quantità, nota,
-  categoria/icona associabili ed elimina con conferma in due tocchi.
+  categoria/icona associabili ed elimina con conferma in due tocchi. Il
+  selettore icona prodotto mostra massimo 6 consigliate pertinenti e gruppi
+  per categoria in una griglia fissa da 18 icone per pagina, senza
+  inserimento testuale di emoji.
 - **Catalogo**: 486 articoli italiani in 13 categorie, ricerca, indice A–Z,
   swipe orizzontale per cambiare categoria, prodotti personalizzati con icona
   prevista e associazioni persistenti lato HA (valgono su tutti i telefoni).

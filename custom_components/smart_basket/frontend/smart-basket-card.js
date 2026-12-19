@@ -57,6 +57,35 @@ const jsIconHtml=icon=>{const[main,badge]=String(icon||"🛒").split("+");
   return badge?`<span class="icoMain">${jsEsc(main)}</span><span class="icoBadge">${jsEsc(badge)}</span>`:jsEsc(main);};
 const jsLook=name=>{const p=jsPredict(name);
   return p?{icon:p.icon,color:p.color}:{icon:"🛒",color:"#78909c"};};
+// Selettore icone prodotto: solo icone pertinenti alla spesa, niente
+// inserimento testuale. Gruppi compatti, griglia a pagine da 18.
+const JS_ICON_GROUPS={
+  "Frutta":["🍎","🍐","🍊","🍋","🍌","🍉","🍇","🍓","🫐","🍒","🍑","🥭","🍍","🥥","🥝","🍈","🍏","🥑"],
+  "Verdura":["🍅","🥕","🥔","🧅","🧄","🥦","🥬","🥒","🫑","🌽","🍆","🍠","🥜","🌰","🍄","🫛","🫘","🌶️","🫒","🥗","🎃"],
+  "Latticini":["🥛","🧀","🧈","🥚","🍦","🍨","🥞","🧇","🍮","🥤","🧋"],
+  "Carne e pesce":["🥩","🍗","🍖","🥓","🌭","🍔","🐟","🦐","🦀","🦑","🍤","🍣"],
+  "Dispensa":["🍞","🥐","🥖","🥨","🍝","🍚","🍜","🥫","🧂","🫙","🍯","🍫","🍪","🍬","☕","🍵","🧃","🍷","🍺","🍕","🌾","🫓"],
+  "Casa":["🧻","🧼","🧽","🧴","🧹","🪣","🧺","🕯️","🔋","💡","🛒","🛍️","📦","🔧","🌱"],
+  "Igiene":["🪥","🪒","💄","🧷","🩹","💊","🌡️","👶","🍼","🧸","🧴","🧼"],
+  "Animali":["🐶","🐱","🐾","🦴","🐠","🐦","🧶"]};
+const JS_ICON_GROUP_BY_CATEGORY={
+  "Panetteria":"Dispensa","Latte & Formaggi":"Latticini",
+  "Carne & Pesce":"Carne e pesce","Ingredienti & Spezie":"Dispensa",
+  "Piatti Pronti & Surgelati":"Dispensa","Pasta, Riso & Cereali":"Dispensa",
+  "Snack & Dolci":"Dispensa","Bevande":"Dispensa","Casa":"Casa",
+  "Animali":"Animali","Fai da te & Giardino":"Casa",
+  "Bellezza & Igiene":"Igiene"};
+function jsIconGroupFor(category,pred){
+  const section=pred?.section||category;
+  if(section==="Frutta & Verdura"){
+    const main=String(pred?.icon||"").split("+")[0];
+    return JS_ICON_GROUPS["Verdura"].includes(main)?"Verdura":"Frutta";}
+  return JS_ICON_GROUP_BY_CATEGORY[section]||"Casa";}
+function jsSuggestedIcons(current,pred,group){
+  const icons=JS_ICON_GROUPS[group]||JS_ICON_GROUPS["Casa"];
+  return [...new Set([
+    current&&current!=="🛒"?current:null,pred?.icon,...icons,"🛒",
+  ].filter(Boolean))].slice(0,6);}
 
 class SmartBasketCard extends HTMLElement{
   static getConfigElement(){return document.createElement("smart-basket-card-editor");}
@@ -65,7 +94,8 @@ class SmartBasketCard extends HTMLElement{
     return todo?{entity:todo}:{};}
   constructor(){super();this.attachShadow({mode:"open"});this._items=null;this._cat=null;this._search="";
     this._assocLoaded=false;this._assocSource=null;this._assocVersion=0;this._modalItem=null;
-    this._optQty=1;this._optIcons=[];
+    this._optQty=1;this._optIcon="🛒";this._optSuggestedIcons=[];
+    this._optIconGroup="Casa";this._optIconPage=0;this._optPredicted=null;
     this._history={};this._barcodes={};this._historyLoaded=false;this._historySource=null;
     this._scanStream=null;this._scanTimer=null;this._barcodeCode="";
     this._loyalty=null;this._loyaltyLoaded=false;this._loyaltyError=null;
@@ -931,26 +961,32 @@ class SmartBasketCard extends HTMLElement{
     const qtyMatch=desc.match(/^[×x]\s*(\d{1,2})\s*(?:[·\-,]\s*)?(.*)$/i);
     this._optQty=qtyMatch?Math.min(99,Math.max(1,parseInt(qtyMatch[1],10))):1;
     q("#optNote").value=qtyMatch?(qtyMatch[2]||"").trim():desc;
-    q("#optIcon").value=look.icon;
+    this._optIcon=look.icon||"🛒";
+    this._optPredicted=pred;
     q("#optCategory").value=assoc?.section||pred?.section||"Tuoi articoli";
+    this._setOptIconContext(q("#optCategory").value);
     const suggest=q("#optSuggest");
     if(pred&&(pred.icon!==look.icon||pred.section!==q("#optCategory").value)){
       suggest.style.display="";
       suggest.innerHTML=`Usa suggerita <span class="sugIco">${jsIconHtml(pred.icon)}</span> ${jsEsc(pred.section)}`;
-      suggest.onclick=()=>{q("#optIcon").value=pred.icon;
-        q("#optCategory").value=pred.section;this._syncOptPreview();};
+      suggest.onclick=()=>{this._optIcon=pred.icon;
+        q("#optCategory").value=pred.section;
+        this._setOptIconContext(pred.section);this._syncOptPreview();};
     }else suggest.style.display="none";
-    const common=["🥛","🧀","🍞","🍅","🍎","🥚","🍝","☕","🧴","🧻","🍫","🛒"];
-    this._optIcons=[...new Set([look.icon,pred?.icon,...common].filter(Boolean))].slice(0,12);
     q("#optAssocStatus").textContent=this._assocSource==="ha"
       ?"Categoria e icona scelte vengono ricordate per questo prodotto su tutti i telefoni."
       :"Backend associazioni non raggiungibile: categoria e icona restano su questo telefono.";
     this._syncOptPreview();
     q("#optBackdrop").classList.add("open");
   }
+  _setOptIconContext(category){
+    this._optIconGroup=jsIconGroupFor(category,this._optPredicted);
+    this._optIconPage=0;
+    this._optSuggestedIcons=jsSuggestedIcons(
+      this._optIcon,this._optPredicted,this._optIconGroup);}
   _syncOptPreview(){
     const q=s=>this.shadowRoot.querySelector(s);
-    const icon=q("#optIcon").value.trim()||"🛒";
+    const icon=this._optIcon||"🛒";
     const category=q("#optCategory").value;
     const tile=q("#optTile");
     tile.style.background=JS_CAT_COLOR[category]||"#78909c";
@@ -959,12 +995,38 @@ class SmartBasketCard extends HTMLElement{
     const item=this._modalItem;
     q("#optState").textContent=category+" · "+
       (item?.status==="completed"?"ultimo acquisto":"in lista");
-    const grid=q("#optIconGrid");
-    grid.innerHTML=this._optIcons.map(i=>
+    const iconButton=i=>
       `<button type="button" data-icon="${jsEsc(i)}" class="${i===icon?"on":""}"
-        aria-label="Icona ${jsEsc(i)}">${jsIconHtml(i)}</button>`).join("");
-    grid.querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{
-      q("#optIcon").value=b.dataset.icon;this._syncOptPreview();}));
+        aria-label="Icona ${jsEsc(i)}" aria-pressed="${i===icon}">${jsIconHtml(i)}</button>`;
+    const bindIcons=grid=>grid.querySelectorAll("button").forEach(b=>
+      b.addEventListener("click",()=>{
+        this._optIcon=b.dataset.icon;this._syncOptPreview();}));
+    const suggested=q("#optSuggestedIcons");
+    suggested.innerHTML=this._optSuggestedIcons.slice(0,6).map(iconButton).join("");
+    bindIcons(suggested);
+    const chips=q("#optIconChips");
+    chips.innerHTML=Object.keys(JS_ICON_GROUPS).map(name=>
+      `<button type="button" data-group="${jsEsc(name)}"
+        class="optIconChip${name===this._optIconGroup?" sel":""}"
+        aria-pressed="${name===this._optIconGroup}">${jsEsc(name)}</button>`).join("");
+    chips.querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>{
+      this._optIconGroup=b.dataset.group;this._optIconPage=0;
+      this._syncOptPreview();}));
+    const groupIcons=JS_ICON_GROUPS[this._optIconGroup]||[];
+    const pages=Math.max(1,Math.ceil(groupIcons.length/18));
+    if(this._optIconPage>=pages)this._optIconPage=0;
+    const grid=q("#optIconGrid");
+    grid.innerHTML=groupIcons
+      .slice(this._optIconPage*18,(this._optIconPage+1)*18)
+      .map(iconButton).join("");
+    bindIcons(grid);
+    q("#optIconDots").innerHTML=Array.from({length:pages},(_,i)=>
+      `<span class="optIconDot${i===this._optIconPage?" on":""}"></span>`).join("");
+    const more=q("#optIconMore");
+    more.hidden=pages<2;
+    more.textContent=this._optIconPage<pages-1?"Altre ›":"‹ Prime";
+    more.onclick=()=>{
+      this._optIconPage=(this._optIconPage+1)%pages;this._syncOptPreview();};
     const del=q("#optDelete");
     del.textContent=this._deleteArm?"Confermi? Elimina":"Elimina";
     del.classList.toggle("arm",!!this._deleteArm);
@@ -979,7 +1041,7 @@ class SmartBasketCard extends HTMLElement{
     const noteText=q("#optNote").value.trim();
     const note=this._optQty>1
       ?"×"+this._optQty+(noteText?" · "+noteText:""):noteText;
-    const icon=q("#optIcon").value.trim()||"🛒";
+    const icon=this._optIcon||"🛒";
     const category=q("#optCategory").value;
     const pred=jsPredictCatalog(item.summary);
     const isDefault=pred&&pred.icon===icon&&pred.section===category;
@@ -1010,11 +1072,10 @@ class SmartBasketCard extends HTMLElement{
       this._closeOptions();
       this._svc("remove_item",{item:item.uid||item.summary});
       this._toast(`🗑️ ${item.summary} eliminato`);});
-    ["#optIcon","#optCategory"].forEach(sel=>
-      q(sel).addEventListener("input",()=>this._syncOptPreview()));
+    q("#optCategory").addEventListener("change",()=>{
+      this._setOptIconContext(q("#optCategory").value);
+      this._syncOptPreview();});
     q("#optNote").addEventListener("keydown",e=>{
-      if(e.key==="Enter"){e.preventDefault();this._saveOptions();}});
-    q("#optIcon").addEventListener("keydown",e=>{
       if(e.key==="Enter"){e.preventDefault();this._saveOptions();}});
     q("#optQtyMinus").addEventListener("click",()=>{
       this._optQty=Math.max(1,this._optQty-1);this._syncOptPreview();});
@@ -1293,11 +1354,30 @@ class SmartBasketCard extends HTMLElement{
     .qtyVal{font-size:24px;font-weight:800;min-width:34px;text-align:center;
       font-variant-numeric:tabular-nums}
     .qtyUnit{color:var(--secondary-text-color,#9aa3b2);font-size:14px}
-    .iconGrid{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:9px}
+    .iconGrid{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;
+      grid-auto-rows:52px}
     .iconGrid button{position:relative;border:2px solid transparent;border-radius:16px;cursor:pointer;
       background:var(--secondary-background-color,#2c2c2e);color:inherit;font-size:25px;
-      padding:9px 0;display:grid;place-items:center;line-height:1.15}
+      padding:0;display:grid;place-items:center;line-height:1.15;min-width:0}
     .iconGrid button.on{border-color:#ffc107;background:rgba(255,193,7,.14)}
+    .optIconChips{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;
+      scrollbar-width:none;margin-top:2px}
+    .optIconChips::-webkit-scrollbar{display:none}
+    .optIconChip{flex:none;white-space:nowrap;border:0;border-radius:999px;
+      padding:9px 13px;cursor:pointer;font:700 13px inherit;
+      background:var(--secondary-background-color,#2c2c2e);color:inherit}
+    .optIconChip.sel{background:#ffc107;color:#1c1c1e}
+    .optIconPanel{height:172px;margin-top:4px}
+    .optIconPager{display:flex;align-items:center;justify-content:space-between;
+      min-height:34px;margin-top:8px}
+    .optIconDots{display:flex;gap:6px}
+    .optIconDot{width:7px;height:7px;border-radius:50%;
+      background:var(--divider-color,#444)}
+    .optIconDot.on{background:#ffc107}
+    .optIconMore{border:0;border-radius:999px;padding:8px 14px;cursor:pointer;
+      font:700 13px inherit;background:var(--secondary-background-color,#2c2c2e);
+      color:inherit}
+    .optIconMore[hidden]{visibility:hidden}
     .optRow{display:grid;grid-template-columns:104px 1fr;gap:9px}
     .optSuggest{margin-top:9px;border:0;cursor:pointer;border-radius:999px;padding:8px 13px;
       font-weight:700;font-size:13px;background:rgba(255,193,7,.14);color:#ffc107;
@@ -1464,11 +1544,13 @@ class SmartBasketCard extends HTMLElement{
           placeholder="Es. senza lattosio, in offerta…">
         <label class="optLabel" for="optCategory">Categoria</label>
         <select class="optSelect" id="optCategory" aria-label="Categoria"></select>
+        <label class="optLabel">Consigliate</label>
+        <div class="iconGrid" id="optSuggestedIcons"></div>
         <label class="optLabel">Icona associata</label>
-        <div class="iconGrid" id="optIconGrid"></div>
-        <input class="optInput" id="optIcon" type="text" autocomplete="off"
-          maxlength="24" aria-label="Icona personalizzata (emoji, badge con +)"
-          title="Emoji personalizzata, mini-badge con +">
+        <div class="optIconChips" id="optIconChips"></div>
+        <div class="optIconPanel"><div class="iconGrid" id="optIconGrid"></div></div>
+        <div class="optIconPager"><div class="optIconDots" id="optIconDots"></div>
+          <button type="button" class="optIconMore" id="optIconMore">Altre ›</button></div>
         <button class="optSuggest" id="optSuggest" style="display:none"></button>
         <p class="optStatus" id="optAssocStatus"></p>
         <div class="optActions">
