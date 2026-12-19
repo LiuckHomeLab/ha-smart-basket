@@ -2,6 +2,12 @@
   "config": {
     "abort": {
       "single_instance_allowed": "Smart Basket is already configured."
+    },
+    "step": {
+      "user": {
+        "title": "Set up Smart Basket",
+        "description": "Smart Basket stores shopping associations, purchase history, barcodes and loyalty cards in Home Assistant."
+      }
     }
   }
 }

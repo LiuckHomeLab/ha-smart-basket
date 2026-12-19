@@ -2,6 +2,12 @@
   "config": {
     "abort": {
       "single_instance_allowed": "Smart Basket è già configurata."
+    },
+    "step": {
+      "user": {
+        "title": "Configura Smart Basket",
+        "description": "Smart Basket conserva in Home Assistant associazioni della spesa, storico acquisti, codici a barre e carte fedeltà."
+      }
     }
   }
 }
