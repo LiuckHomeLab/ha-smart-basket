@@ -11,6 +11,9 @@ Comandi (prefisso ``smart_basket/``):
 - shopping_history/get|record
 - shopping_barcode/set|delete
 - loyalty_cards/get|set|delete (``card_id``, mai ``id``: riservato da HA)
+- shopping_cart/get|start|toggle|finish|cancel (sessione carrello condivisa
+  per entity_id todo.*; finish chiude la sessione e restituisce gli
+  articoli nel carrello da completare nella lista, cancel la scarta)
 
 Compatibilità transitoria: gli stessi comandi sono registrati anche col
 vecchio prefisso ``jarvis_cards/`` e puntano allo Store Smart Basket, così
@@ -18,6 +21,8 @@ una dashboard con la vecchia card continua a scrivere nei dati nuovi finché
 Jarvis Cards non rimuove la sua copia shopping. Se Jarvis Cards viene
 ricaricata dopo Smart Basket può ri-registrare i suoi handler: in quel caso
 passare la dashboard a ``custom:smart-basket-card`` e ricaricare la pagina.
+Eccezione: ``shopping_cart/*`` è nuovo, esiste solo col prefisso
+``smart_basket/`` (la vecchia card non lo conosce).
 
 Carte fedeltà: le "personal" le vede/modifica/elimina SOLO il proprietario,
 nemmeno un amministratore tramite questi comandi; le "family" le vedono gli
@@ -40,6 +45,15 @@ from .const import DOMAIN
 from .loyalty_cards import delete_card, upsert_card, visible_cards
 from .migration import clean_data, has_data, merge_legacy
 from .shopping_associations import AssociationError, normalize_name, upsert
+from .shopping_cart import (
+    CartError,
+    cancel_session,
+    finish_session,
+    get_session,
+    start_session,
+    toggle_item,
+    validate_entity_id,
+)
 from .shopping_history import normalize_barcode, record_event, set_barcode
 
 _LOGGER = logging.getLogger(__name__)
@@ -56,7 +70,8 @@ def _now() -> str:
 class SmartBasketStore:
     """Store HA con caricamento pigro, lock e migrazione legacy una tantum.
 
-    Dati: {"associations", "history", "barcodes", "loyalty_cards", "_meta"}.
+    Dati: {"associations", "history", "barcodes", "loyalty_cards",
+    "shopping_carts", "_meta"}.
     """
 
     def __init__(self, hass: HomeAssistant) -> None:
@@ -185,6 +200,68 @@ class SmartBasketStore:
             if deleted:
                 await self._save_locked()
             return deleted
+
+    async def async_cart_get(self, entity_id: Any) -> dict | None:
+        async with self._lock:
+            data = await self._loaded_locked()
+            return get_session(data["shopping_carts"], entity_id)
+
+    async def async_cart_start(self, payload: Any, user_id: str | None) -> dict:
+        async with self._lock:
+            data = await self._loaded_locked()
+            session = start_session(
+                data["shopping_carts"], payload, user_id=user_id, now=_now()
+            )
+            await self._save_locked()
+            return session
+
+    async def async_cart_toggle(self, payload: Any, user_id: str | None) -> dict:
+        async with self._lock:
+            data = await self._loaded_locked()
+            session = toggle_item(
+                data["shopping_carts"], payload, user_id=user_id, now=_now()
+            )
+            await self._save_locked()
+            return session
+
+    async def async_cart_finish(self, entity_id: Any) -> dict:
+        """Chiude la sessione e restituisce gli articoli da completare.
+
+        Atomico lato Store: rimozione e salvataggio avvengono sotto lo
+        stesso lock e gli articoli vengono restituiti solo dopo il
+        salvataggio; se il salvataggio fallisce la sessione viene
+        ripristinata, così gli articoli non si perdono né vengono
+        restituiti due volte da due finish concorrenti.
+        """
+        async with self._lock:
+            data = await self._loaded_locked()
+            carts = data["shopping_carts"]
+            key = validate_entity_id(entity_id)
+            original = carts.get(key)
+            result = finish_session(carts, key)
+            try:
+                await self._save_locked()
+            except Exception:
+                if original is not None:
+                    carts[key] = original
+                raise
+            return result
+
+    async def async_cart_cancel(self, entity_id: Any) -> bool:
+        async with self._lock:
+            data = await self._loaded_locked()
+            carts = data["shopping_carts"]
+            key = validate_entity_id(entity_id)
+            original = carts.get(key)
+            cancelled = cancel_session(carts, key)
+            if cancelled:
+                try:
+                    await self._save_locked()
+                except Exception:
+                    if original is not None:
+                        carts[key] = original
+                    raise
+            return cancelled
 
 
 def get_store(hass: HomeAssistant) -> SmartBasketStore:
@@ -320,6 +397,66 @@ async def _loyalty_delete(hass, connection, msg) -> None:
     connection.send_result(msg["id"], {"deleted": deleted})
 
 
+async def _cart_get(hass, connection, msg) -> None:
+    if not await _guard(hass, connection, msg):
+        return
+    try:
+        cart = await get_store(hass).async_cart_get(msg.get("entity_id"))
+    except CartError as err:
+        connection.send_error(msg["id"], "invalid_shopping_cart", str(err))
+        return
+    connection.send_result(msg["id"], {"cart": cart})
+
+
+async def _cart_start(hass, connection, msg) -> None:
+    if not await _guard(hass, connection, msg):
+        return
+    user_id = connection.user.id if connection.user else None
+    try:
+        cart = await get_store(hass).async_cart_start(msg, user_id)
+    except CartError as err:
+        connection.send_error(msg["id"], "invalid_shopping_cart", str(err))
+        return
+    connection.send_result(msg["id"], {"cart": cart})
+
+
+async def _cart_toggle(hass, connection, msg) -> None:
+    if not await _guard(hass, connection, msg):
+        return
+    user_id = connection.user.id if connection.user else None
+    try:
+        cart = await get_store(hass).async_cart_toggle(msg, user_id)
+    except CartError as err:
+        connection.send_error(msg["id"], "invalid_shopping_cart", str(err))
+        return
+    connection.send_result(msg["id"], {"cart": cart})
+
+
+async def _cart_finish(hass, connection, msg) -> None:
+    if not await _guard(hass, connection, msg):
+        return
+    try:
+        result = await get_store(hass).async_cart_finish(msg.get("entity_id"))
+    except CartError as err:
+        connection.send_error(msg["id"], "invalid_shopping_cart", str(err))
+        return
+    connection.send_result(
+        msg["id"],
+        {"entity_id": result["entity_id"], "items": result["items"], "cart": None},
+    )
+
+
+async def _cart_cancel(hass, connection, msg) -> None:
+    if not await _guard(hass, connection, msg):
+        return
+    try:
+        cancelled = await get_store(hass).async_cart_cancel(msg.get("entity_id"))
+    except CartError as err:
+        connection.send_error(msg["id"], "invalid_shopping_cart", str(err))
+        return
+    connection.send_result(msg["id"], {"cancelled": cancelled, "cart": None})
+
+
 _COMMANDS = (
     ("shopping_associations/get", {}, _assoc_get),
     (
@@ -366,6 +503,38 @@ _COMMANDS = (
     ("loyalty_cards/delete", {vol.Required("card_id"): str}, _loyalty_delete),
 )
 
+# Carrello: solo prefisso smart_basket, nessun alias legacy jarvis_cards.
+_CART_ITEM_SCHEMA = vol.Schema(
+    {
+        vol.Required("summary"): str,
+        vol.Optional("uid"): vol.Any(str, None),
+    },
+    extra=vol.ALLOW_EXTRA,  # la card può passare l'item todo così com'è
+)
+_CART_COMMANDS = (
+    ("shopping_cart/get", {vol.Required("entity_id"): str}, _cart_get),
+    (
+        "shopping_cart/start",
+        {
+            vol.Required("entity_id"): str,
+            vol.Optional("items"): [_CART_ITEM_SCHEMA],
+        },
+        _cart_start,
+    ),
+    (
+        "shopping_cart/toggle",
+        {
+            vol.Required("entity_id"): str,
+            vol.Required("summary"): str,
+            vol.Optional("uid"): vol.Any(str, None),
+            vol.Optional("in_cart"): bool,
+        },
+        _cart_toggle,
+    ),
+    ("shopping_cart/finish", {vol.Required("entity_id"): str}, _cart_finish),
+    ("shopping_cart/cancel", {vol.Required("entity_id"): str}, _cart_cancel),
+)
+
 
 @callback
 def async_register_websocket(hass: HomeAssistant) -> None:
@@ -380,4 +549,9 @@ def async_register_websocket(hass: HomeAssistant) -> None:
                 {vol.Required("type"): f"{prefix}/{suffix}", **schema}
             )(websocket_api.async_response(handler))
             websocket_api.async_register_command(hass, command)
+    for suffix, schema, handler in _CART_COMMANDS:
+        command = websocket_api.websocket_command(
+            {vol.Required("type"): f"smart_basket/{suffix}", **schema}
+        )(websocket_api.async_response(handler))
+        websocket_api.async_register_command(hass, command)
     _LOGGER.debug("Comandi websocket Smart Basket registrati (con alias legacy)")

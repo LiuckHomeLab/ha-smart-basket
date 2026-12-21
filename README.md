@@ -35,8 +35,12 @@ permessi famiglia/personale applicati lato server.
   controllo lato server: nemmeno un amministratore le legge da questi
   comandi). Nessun mirror `localStorage` dei codici, nessuna carta di default.
 - **Editor visivo** con copia/incolla JSON e annulla/ripeti.
-- **"Inizia spesa"**: notifica HA configurabile, nessun destinatario di
-  default.
+- **Spesa in corso**: "Inizia spesa" avvia una sessione condivisa sulla
+  lista (e invia la notifica HA configurabile, nessun destinatario di
+  default). Gli articoli toccati vanno **Nel carrello** senza sparire;
+  sezioni Da prendere / Nel carrello / Già presi con avanzamento. **Fine
+  spesa** completa solo gli articoli nel carrello e li registra nello
+  storico; gli altri restano in lista.
 
 ## Installazione
 

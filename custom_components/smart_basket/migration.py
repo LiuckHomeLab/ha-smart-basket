@@ -15,13 +15,15 @@ from typing import Any
 try:  # package Home Assistant
     from .loyalty_cards import clean_loyalty_cards
     from .shopping_associations import clean_stored
+    from .shopping_cart import clean_shopping_carts
     from .shopping_history import clean_barcodes, clean_history
 except ImportError:  # test standalone fuori da HA
     from loyalty_cards import clean_loyalty_cards  # type: ignore[no-redef]
     from shopping_associations import clean_stored  # type: ignore[no-redef]
+    from shopping_cart import clean_shopping_carts  # type: ignore[no-redef]
     from shopping_history import clean_barcodes, clean_history  # type: ignore[no-redef]
 
-SECTIONS = ("associations", "history", "barcodes", "loyalty_cards")
+SECTIONS = ("associations", "history", "barcodes", "loyalty_cards", "shopping_carts")
 
 
 def clean_data(raw: Any) -> dict[str, dict[str, Any]]:
@@ -31,11 +33,14 @@ def clean_data(raw: Any) -> dict[str, dict[str, Any]]:
         "history": clean_history(raw),
         "barcodes": clean_barcodes(raw),
         "loyalty_cards": clean_loyalty_cards(raw),
+        "shopping_carts": clean_shopping_carts(raw),
     }
 
 
 def has_data(data: dict[str, dict[str, Any]]) -> bool:
-    return any(data.get(section) for section in SECTIONS)
+    # shopping_carts esclusa: è stato vivo Smart Basket, mai un motivo per
+    # far partire la migrazione legacy.
+    return any(data.get(section) for section in SECTIONS if section != "shopping_carts")
 
 
 def merge_legacy(
@@ -66,4 +71,9 @@ def merge_legacy(
         }
     merged["history"] = history
     imported["history"] = len(history) - len(current.get("history", {}))
+    # Le sessioni carrello sono stato vivo, non storico da importare: da
+    # Jarvis Cards non arrivano e una sessione "active" legacy sarebbe
+    # stantia. Si conserva solo quella corrente di Smart Basket.
+    merged["shopping_carts"] = current.get("shopping_carts", {})
+    imported["shopping_carts"] = 0
     return merged, imported

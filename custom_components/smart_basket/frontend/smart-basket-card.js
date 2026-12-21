@@ -101,19 +101,32 @@ class SmartBasketCard extends HTMLElement{
     this._loyalty=null;this._loyaltyLoaded=false;this._loyaltyError=null;
     this._loyaltyEdit=null;this._loyaltyDeleteArm=false;
     this._loyaltyScanStream=null;this._loyaltyScanTimer=null;
-    this._loyaltyPreviewUrl=null;this._bcPreviewUrl=null;this._wakeLock=null;}
+    this._loyaltyPreviewUrl=null;this._bcPreviewUrl=null;this._wakeLock=null;
+    this._cartSession=null;this._cartSessionLoaded=false;this._cartPollTimer=null;
+    this._cartFetching=false;this._cartBusy=false;this._finishBusy=false;
+    this._cancelBusy=false;this._cancelArm=false;
+    this._cartBackendGone=false;this._cartPendingToggles=0;
+    this._cartToggleSeq=0;this._cartToggleQueue=Promise.resolve();}
   setConfig(config){this._config={...(config||{})};this._built=false;this._items=null;
     this._sig=null;this._assocLoaded=false;this._historyLoaded=false;
-    this._loyaltyLoaded=false;
+    this._loyaltyLoaded=false;this._cartSession=null;
+    this._cartSessionLoaded=false;this._cartBackendGone=false;
     this._render();this._fetch();this._loadAssociations();this._loadHistory();
-    this._loadLoyalty();}
+    this._loadLoyalty();this._ensureCartPoll();
+    if(this._hass&&this._config.entity){this._cartSessionLoaded=true;
+      void this._refreshCartSession();}}
   set hass(hass){this._hass=hass;
+    this._ensureCartPoll();
+    if(this._config?.entity&&!this._cartSessionLoaded){
+      this._cartSessionLoaded=true;void this._refreshCartSession();}
     if(!this._assocLoaded)this._loadAssociations();
     if(!this._historyLoaded)this._loadHistory();
     if(!this._loyaltyLoaded)this._loadLoyalty();
     const st=hass?.states[this._config?.entity];
     if(st&&st.last_updated!==this._seen){this._seen=st.last_updated;this._fetch();}
     this._render();}
+  connectedCallback(){this._ensureCartPoll();
+    if(this._hass&&this._config?.entity)void this._refreshCartSession();}
   getCardSize(){return 8;}
   getGridOptions(){return{columns:12,min_columns:6,rows:"auto"};}
   async _fetch(){
@@ -597,10 +610,307 @@ class SmartBasketCard extends HTMLElement{
         q("#loyVisibility").value=b.dataset.vis;this._syncLoyaltyForm();}));
   }
 
+  // --- Modalità carrello -------------------------------------------------
+  // Sessione condivisa lato HA (smart_basket/shopping_cart/*): "Inizia
+  // spesa" la avvia, l'altro telefono la scopre col poll di get e i tocchi
+  // sugli articoli attivi spostano Da prendere <-> Nel carrello senza
+  // completare il todo. Solo "Fine spesa" completa gli articoli nel
+  // carrello e registra purchased; gli altri restano da prendere.
+  // API reale: get/start/toggle -> {cart: sessione|null}, sessione
+  // {entity_id,status:"active",items:[{uid,summary,in_cart}],...};
+  // finish -> {entity_id,items:[{uid,summary}],cart:null} con i soli
+  // articoli in carrello da completare; cancel -> {cancelled,cart:null}.
+  _cartItems(){return this._cartSession?.items||[];}
+  _cartFind(item){
+    if(!item)return null;
+    const items=this._cartItems();
+    if(item.uid){
+      const byUid=items.find(e=>e.uid&&e.uid===item.uid);
+      if(byUid)return byUid;
+    }
+    const k=jsNorm(item.summary);
+    return items.find(e=>jsNorm(e.summary)===k)||null;
+  }
+  _inCart(item){
+    if(!this._cartSession||!item)return false;
+    return this._cartFind(item)?.in_cart===true;
+  }
+  _normalizeCartSession(raw){
+    if(!raw)return null;
+    if(Array.isArray(raw)){
+      // Forma legacy difensiva: lista di soli articoli in carrello.
+      return{entity_id:this._config?.entity,status:"active",
+        items:raw.filter(e=>e&&e.summary).map(e=>({
+          uid:e.uid||null,summary:e.summary,in_cart:true}))};
+    }
+    if(typeof raw!=="object")return null;
+    if(raw.active===false||raw.status==="finished"||raw.status==="closed")
+      return null;
+    if(!Array.isArray(raw.items)&&!raw.entity_id&&raw.status!=="active")
+      return null;
+    return{...raw,items:(Array.isArray(raw.items)?raw.items:[])
+      .filter(e=>e&&e.summary).map(e=>({
+        uid:e.uid||null,summary:e.summary,in_cart:e.in_cart===true}))};
+  }
+  _applyCartResponse(resp){
+    const raw=resp&&typeof resp==="object"&&"cart" in resp?resp.cart
+      :resp&&typeof resp==="object"&&"session" in resp?resp.session:resp;
+    this._cartSession=this._normalizeCartSession(raw);
+    this._sig=null;this._render();
+    return this._cartSession;
+  }
+  _cartBackendMissing(e){
+    return e?.code==="unknown_command"||
+      /unknown command/i.test(String(e?.message||""));}
+  _ensureCartPoll(){
+    if(this._cartPollTimer||this._cartBackendGone)return;
+    this._cartPollTimer=setInterval(()=>{
+      if(document.hidden)return;
+      void this._refreshCartSession();},5000);
+  }
+  async _refreshCartSession(force=false){
+    if(!this._hass||!this._config?.entity||this._cartFetching||
+       this._finishBusy||this._cancelBusy||this._cartBackendGone||
+       (this._cartPendingToggles>0&&!force))return;
+    this._cartFetching=true;
+    try{
+      const resp=await this._hass.callWS(
+        {type:"smart_basket/shopping_cart/get",
+         entity_id:this._config.entity});
+      this._applyCartResponse(resp);
+    }catch(e){
+      if(this._cartBackendMissing(e)){
+        // Backend senza modalità carrello: niente poll a vuoto.
+        this._cartBackendGone=true;
+        if(this._cartPollTimer){clearInterval(this._cartPollTimer);
+          this._cartPollTimer=null;}
+        if(this._cartSession){this._cartSession=null;
+          this._sig=null;this._render();}
+      }
+      // Altri errori (rete/riavvio HA): si tiene l'ultima sessione nota
+      // e il poll riprova tra 5 secondi.
+    }
+    this._cartFetching=false;
+  }
+  async _sendShoppingNotification(){
+    // Notifica HA configurabile, nessun default: notify_service (o
+    // notify_services, lista) es. "notify.mobile_app_telefono".
+    const raw=this._config.notify_services||this._config.notify_service;
+    const services=(Array.isArray(raw)?raw:raw?[raw]:[])
+      .map(v=>String(v).trim()).filter(Boolean)
+      .map(v=>v.includes(".")?v:"notify."+v);
+    if(!services.length)return"none";
+    const n=this._active().length;
+    const data={title:"🛒 Inizia spesa",
+      message:n?`Vado a fare la spesa: ${n} articol${n===1?"o":"i"} in lista.`
+               :"Vado a fare la spesa."};
+    if(this._config.notify_url)data.data={clickAction:this._config.notify_url,
+      url:this._config.notify_url};
+    try{
+      for(const svc of services){const[domain,service]=svc.split(".",2);
+        await this._hass.callService(domain,service,data);}
+      return"sent";
+    }catch(e){return(e&&e.message)||"notifica non riuscita";}
+  }
+  async _startShopping(){
+    if(this._cartBusy||this._cartSession)return;
+    if(!this._hass||!this._config?.entity){
+      this._toast("⚠️ Configura entity con una lista todo.*");return;}
+    this._cartBusy=true;this._sig=null;this._render();
+    try{
+      // Se l'altro telefono ha già iniziato, ci si aggancia alla sua
+      // sessione senza rimandare la notifica.
+      await this._refreshCartSession(true);
+      if(this._cartSession){
+        this._toast("🛒 Spesa già in corso");
+      }else{
+        const items=this._active().map(i=>(
+          {uid:i.uid||null,summary:i.summary}));
+        const resp=await this._hass.callWS(
+          {type:"smart_basket/shopping_cart/start",
+           entity_id:this._config.entity,items});
+        this._cartBackendGone=false;this._ensureCartPoll();
+        if(!this._applyCartResponse(resp)){
+          // Start riuscito ma risposta senza sessione: snapshot locale,
+          // il poll riallinea col backend.
+          this._cartSession={entity_id:this._config.entity,status:"active",
+            items:items.map(i=>({...i,in_cart:false}))};
+          this._sig=null;this._render();}
+        const notify=await this._sendShoppingNotification();
+        this._toast(notify==="none"?"🛒 Spesa iniziata"
+          :notify==="sent"?"🛒 Spesa iniziata · notifica inviata"
+          :`⚠️ Spesa iniziata, notifica non riuscita: ${notify}`);
+      }
+    }catch(e){
+      if(this._cartBackendMissing(e)){
+        this._cartBackendGone=true;
+        this._toast("⚠️ Modalità carrello non disponibile: "+
+          "serve Smart Basket aggiornata lato HA");
+      }else this._toast("⚠️ "+((e&&e.message)||"Spesa non avviata"));
+    }
+    this._cartBusy=false;this._sig=null;this._render();
+  }
+  _setCartItemLocal(item,inCart){
+    if(!this._cartSession)return;
+    const found=this._cartFind(item);
+    const items=found
+      ?this._cartItems().map(e=>e===found?{...e,in_cart:inCart}:e)
+      :[...this._cartItems(),
+         {uid:item.uid||null,summary:item.summary,in_cart:inCart}];
+    this._cartSession={...this._cartSession,items};
+    this._sig=null;this._render();
+  }
+  _toggleCart(item){
+    if(!this._cartSession||!item)return Promise.resolve();
+    const was=this._inCart(item);
+    const inCart=!was;
+    // Ottimistico: la tessera si sposta subito, il backend conferma.
+    // in_cart esplicito: retry/doppio tocco non ribalta lo stato.
+    this._setCartItemLocal(item,inCart);
+    const seq=++this._cartToggleSeq;this._cartPendingToggles++;
+    const run=async()=>{
+      try{
+        const resp=await this._hass.callWS(
+          {type:"smart_basket/shopping_cart/toggle",
+           entity_id:this._config.entity,summary:item.summary,
+           uid:item.uid||null,in_cart:inCart});
+        // Solo l'ultima risposta sostituisce lo stato ottimistico: una
+        // risposta vecchia non deve cancellare tocchi più recenti.
+        if(seq===this._cartToggleSeq&&resp&&typeof resp==="object"&&
+           "cart" in resp)
+          this._applyCartResponse(resp);
+      }catch(e){
+        this._toast("⚠️ "+((e&&e.message)||"Carrello non aggiornato"));
+        if(seq===this._cartToggleSeq&&this._cartSession){
+          this._setCartItemLocal(item,was);
+          void this._refreshCartSession(true);
+        }
+      }finally{this._cartPendingToggles--;}
+    };
+    // In coda: il backend vede i toggle nell'ordine dei tocchi.
+    this._cartToggleQueue=this._cartToggleQueue.then(run,run);
+    return this._cartToggleQueue;
+  }
+  _cartCounts(){
+    const active=this._active();
+    const cart=active.filter(i=>this._inCart(i));
+    return{cart,todo:active.filter(i=>!this._inCart(i)),done:this._done()};}
+  _syncFinishSummary(){
+    const q=s=>this.shadowRoot.querySelector(s);
+    if(!q("#finishCartCount"))return;
+    const{cart,todo,done}=this._cartCounts();
+    q("#finishCartCount").textContent=cart.length;
+    q("#finishDoneCount").textContent=done.length;
+    q("#finishTodoCount").textContent=todo.length;
+    const busy=!!(this._finishBusy||this._cancelBusy);
+    q("#finishCancel").disabled=busy;
+    const confirm=q("#finishConfirm");
+    confirm.disabled=busy;
+    confirm.textContent=this._finishBusy?"Chiudo…":"Fine spesa";
+    const cancelShopping=q("#finishCancelShopping");
+    if(cancelShopping){
+      cancelShopping.disabled=busy;
+      cancelShopping.textContent=this._cancelBusy?"Annullo…"
+        :this._cancelArm
+          ?"Confermi? Annulla spesa, nessun articolo completato"
+          :"Annulla spesa senza completare nulla";
+    }
+  }
+  _openFinish(){
+    if(!this._cartSession)return;
+    this._cancelArm=false;
+    this._syncFinishSummary();
+    this.shadowRoot.querySelector("#finishBackdrop")?.classList.add("open");
+  }
+  _closeFinish(){
+    if(this._finishBusy||this._cancelBusy)return;
+    this._cancelArm=false;
+    this.shadowRoot.querySelector("#finishBackdrop")?.classList.remove("open");
+  }
+  async _cancelShopping(){
+    if(!this._cartSession||this._finishBusy||this._cancelBusy)return;
+    if(!this._cancelArm){
+      this._cancelArm=true;this._syncFinishSummary();return;}
+    this._cancelBusy=true;this._syncFinishSummary();
+    try{
+      await this._cartToggleQueue;
+      const resp=await this._hass.callWS(
+        {type:"smart_basket/shopping_cart/cancel",
+         entity_id:this._config.entity});
+      this._cancelBusy=false;this._cancelArm=false;
+      this._applyCartResponse(resp);
+      if(this._cartSession){this._cartSession=null;
+        this._sig=null;this._render();}
+      this.shadowRoot.querySelector("#finishBackdrop")
+        ?.classList.remove("open");
+      this._toast("🛒 Spesa annullata: nessun articolo completato");
+    }catch(e){
+      this._cancelBusy=false;this._cancelArm=false;
+      this._syncFinishSummary();
+      this._toast("⚠️ "+((e&&e.message)||"Annullamento non riuscito"));
+      void this._refreshCartSession(true);
+    }
+  }
+  async _confirmFinish(){
+    if(!this._cartSession||this._finishBusy||this._cancelBusy)return;
+    this._finishBusy=true;this._cancelArm=false;this._syncFinishSummary();
+    try{
+      await this._cartToggleQueue;
+      const resp=await this._hass.callWS(
+        {type:"smart_basket/shopping_cart/finish",
+         entity_id:this._config.entity});
+      // finish -> {entity_id,items:[{uid,summary}],cart:null}: items sono
+      // i soli articoli in carrello da completare.
+      const rawEntries=Array.isArray(resp?.items)?resp.items
+        :this._cartItems().filter(e=>e.in_cart);
+      const seen=new Set();
+      const entries=rawEntries.filter(e=>{
+        const k=e?.uid||jsNorm(e?.summary||"");
+        if(!k||seen.has(k))return false;seen.add(k);return true;});
+      // Sessione chiusa lato backend: da qui la card torna normale e
+      // restano in lista solo gli articoli non nel carrello.
+      this._cartSession=null;
+      let completed=0,failed=0;
+      for(const entry of entries){
+        const item=(entry.uid
+          ?(this._items||[]).find(i=>i.uid&&i.uid===entry.uid):null)
+          ||(this._items||[]).find(i=>
+            jsNorm(i.summary)===jsNorm(entry.summary||""));
+        if(!item){failed++;continue;}
+        if(item.status!=="completed"){
+          try{
+            await this._hass.callService("todo","update_item",
+              {entity_id:this._config.entity,
+               item:item.uid||item.summary,status:"completed"});
+          }catch(e){failed++;continue;}
+        }
+        completed++;
+        void this._recordEvent(item.summary,"purchased");
+      }
+      this._finishBusy=false;
+      this.shadowRoot.querySelector("#finishBackdrop")
+        ?.classList.remove("open");
+      this._sig=null;this._render();
+      this._seen=null;await this._fetch();
+      const remaining=this._active().length;
+      this._toast(failed
+        ?`⚠️ Spesa finita: ${completed} presi, ${failed} non completati, `+
+         `${remaining} restano in lista`
+        :`✅ Spesa finita · ${completed} presi, `+
+         `${remaining} restano in lista`);
+    }catch(e){
+      this._finishBusy=false;this._syncFinishSummary();
+      this._toast("⚠️ "+((e&&e.message)||"Fine spesa non riuscita"));
+      void this._refreshCartSession(true);
+    }
+  }
+
   async _svc(service,data){
+    let ok=true;
     try{await this._hass.callService("todo",service,{entity_id:this._config.entity,...data});}
-    catch(e){this._toast("⚠️ "+((e&&e.message)||"Comando non riuscito"));}
+    catch(e){ok=false;this._toast("⚠️ "+((e&&e.message)||"Comando non riuscito"));}
     this._seen=null; setTimeout(()=>this._fetch(),350);
+    return ok;
   }
   _toast(msg){const t=this.shadowRoot.querySelector(".toast");if(!t)return;
     t.textContent=msg;t.classList.add("show");clearTimeout(this._tt);
@@ -623,7 +933,9 @@ class SmartBasketCard extends HTMLElement{
       return p&&jsNorm(p.name)===jsNorm(name)?this._find(p.name):null;})();
     if(existing){if(existing.status==="completed"){await this._toggle(existing);
         void this._recordEvent(existing.summary,"added");}
-      else this._toast(`🛒 ${existing.summary} è già in lista`);return;}
+      else this._toast(this._inCart(existing)
+        ?`🛒 ${existing.summary} è già nel carrello`
+        :`🛒 ${existing.summary} è già in lista`);return;}
     const p=jsPredict(name);
     const final=(p&&jsNorm(p.name)===jsNorm(name))?p.name:name;
     if(p&&!p.assoc&&(jsNorm(p.name)!==jsNorm(final)||p.section==="Tuoi articoli"))
@@ -633,12 +945,17 @@ class SmartBasketCard extends HTMLElement{
     void this._recordEvent(final,"added");
     this._toast(`➕ ${final} aggiunto`);
   }
-  _tile(item,done){
+  _tile(item,state){
+    const done=state==="done"||state===true;
+    const inCart=state==="cart";
     const{icon,color}=jsLook(item.summary);
     const sub=item.description?`<span class="sub">${jsEsc(item.description)}</span>`:"";
-    return`<button class="tile${done?" done":""}" data-uid="${jsEsc(item.uid||item.summary)}"
-      style="background:${color}" title="Tocco: ${done?"rimetti in lista":"comprato"} · pressione lunga: opzioni">
-      <span class="ico">${jsIconHtml(icon)}</span><span class="name">${jsEsc(item.summary)}</span>${sub}</button>`;
+    const tap=done?"rimetti in lista"
+      :inCart?"rimetti da prendere"
+      :this._cartSession?"metti nel carrello":"comprato";
+    return`<button class="tile${done?" done":""}${inCart?" inCart":""}" data-uid="${jsEsc(item.uid||item.summary)}"
+      style="background:${color}" title="Tocco: ${tap} · pressione lunga: opzioni">
+      ${inCart?'<span class="tileCheck">✓</span>':""}<span class="ico">${jsIconHtml(icon)}</span><span class="name">${jsEsc(item.summary)}</span>${sub}</button>`;
   }
   _render(){
     if(!this._config)return;
@@ -649,18 +966,47 @@ class SmartBasketCard extends HTMLElement{
     // includerli ricostruirebbe la griglia catalogo perdendo lo scroll.
     const sig=JSON.stringify([this._config,title,this._items,this._err,
       this._assocVersion,this._history,this._barcodes,this._historySource,
-      this._loyalty,this._loyaltyError]);
+      this._loyalty,this._loyaltyError,this._cartSession,this._cartBusy]);
     if(sig===this._sig)return;this._sig=sig;
     const q=s=>this.shadowRoot.querySelector(s);
+    const cartMode=!!this._cartSession;
+    const cartItems=cartMode?active.filter(i=>this._inCart(i)):[];
+    const todoItems=cartMode?active.filter(i=>!this._inCart(i)):active;
     q(".title").textContent=title;
-    q("#activeCount").textContent=active.length?`(${active.length})`:"";
-    q("#doneCount").textContent=done.length?`(${done.length})`:"";
+    const shoppingBtn=q("#shoppingBtn");
+    shoppingBtn.style.display=cartMode?"none":"";
+    shoppingBtn.disabled=!!this._cartBusy;
+    shoppingBtn.innerHTML=this._cartBusy?"Avvio…"
+      :"<span>🛍️</span> Inizia spesa";
+    q("#shopBar").style.display=cartMode?"flex":"none";
+    q("#cartProgress").style.display=cartMode?"":"none";
+    if(cartMode){
+      const taken=cartItems.length+done.length;
+      const total=active.length+done.length;
+      q("#cartProgressBar").style.width=
+        (total?Math.round(taken/total*100):0)+"%";
+      q("#cartProgressText").textContent=
+        `${taken} di ${total} nel carrello o già presi`;
+    }
+    q("#activeLabel").textContent=cartMode?"Da prendere":"Da comprare";
+    q("#activeCount").textContent=todoItems.length;
+    q("#cartCount").textContent=cartItems.length;
+    q("#doneLabel").textContent=cartMode?"Già presi":"Ultimi acquisti";
+    q("#doneCount").textContent=done.length;
     q("#activeGrid").innerHTML=this._err?`<div class="empty">⚠️ ${jsEsc(this._err)}</div>`
       :this._items===null?`<div class="empty">Carico la lista…</div>`
-      :active.length?active.map(i=>this._tile(i,false)).join("")
-      :`<div class="empty">Lista completata 🎉</div>`;
-    q("#doneGrid").innerHTML=done.length?done.map(i=>this._tile(i,true)).join("")
+      :todoItems.length?todoItems.map(i=>this._tile(i,"active")).join("")
+      :`<div class="empty">${cartMode
+          ?(cartItems.length?"Tutto nel carrello 🎉":"Niente da prendere")
+          :"Lista completata 🎉"}</div>`;
+    q("#cartSection").style.display=cartMode?"":"none";
+    q("#cartGrid").innerHTML=cartItems.length
+      ?cartItems.map(i=>this._tile(i,"cart")).join("")
+      :`<div class="empty">Carrello vuoto: tocca un articolo da prendere</div>`;
+    q("#doneGrid").innerHTML=done.length?done.map(i=>this._tile(i,"done")).join("")
       :`<div class="empty">Niente ancora</div>`;
+    q("#finishBar").style.display=cartMode?"flex":"none";
+    this._syncFinishSummary();
     q("#doneSection").style.display=this._config.show_completed===false?"none":"";
     const bcBtn=q("#openBarcode");
     if(bcBtn)bcBtn.style.display=this._config.show_barcode===false?"none":"";
@@ -943,7 +1289,9 @@ class SmartBasketCard extends HTMLElement{
       // contextmenu + pointercancel prima del timer: apri da li'.
       el.addEventListener("contextmenu",e=>{e.preventDefault();open();});
       el.addEventListener("click",()=>{if(long){long=false;return;}
-        this._toggle(item);});
+        if(this._cartSession&&item.status!=="completed")
+          void this._toggleCart(item);
+        else this._toggle(item);});
     });
   }
   // Modale opzioni articolo (pressione lunga): quantità/nota, icona e
@@ -994,7 +1342,8 @@ class SmartBasketCard extends HTMLElement{
     q("#optQtyVal").textContent=this._optQty;
     const item=this._modalItem;
     q("#optState").textContent=category+" · "+
-      (item?.status==="completed"?"ultimo acquisto":"in lista");
+      (item?.status==="completed"?"ultimo acquisto"
+        :this._inCart(item)?"nel carrello":"in lista");
     const iconButton=i=>
       `<button type="button" data-icon="${jsEsc(i)}" class="${i===icon?"on":""}"
         aria-label="Icona ${jsEsc(i)}" aria-pressed="${i===icon}">${jsIconHtml(i)}</button>`;
@@ -1066,10 +1415,11 @@ class SmartBasketCard extends HTMLElement{
     q("#optClose").addEventListener("click",()=>this._closeOptions());
     q("#optCancel").addEventListener("click",()=>this._closeOptions());
     q("#optSave").addEventListener("click",()=>this._saveOptions());
-    q("#optDelete").addEventListener("click",()=>{
+    q("#optDelete").addEventListener("click",async()=>{
       const item=this._modalItem;if(!item)return;
       if(!this._deleteArm){this._deleteArm=true;this._syncOptPreview();return;}
       this._closeOptions();
+      if(this._inCart(item))await this._toggleCart(item);
       this._svc("remove_item",{item:item.uid||item.summary});
       this._toast(`🗑️ ${item.summary} eliminato`);});
     q("#optCategory").addEventListener("change",()=>{
@@ -1084,7 +1434,9 @@ class SmartBasketCard extends HTMLElement{
     if(!this._optEsc){
       this._optEsc=e=>{
         if(e.key!=="Escape")return;
-        if(this.shadowRoot.querySelector("#loyFormBackdrop")?.classList.contains("open"))
+        if(this.shadowRoot.querySelector("#finishBackdrop")?.classList.contains("open"))
+          this._closeFinish();
+        else if(this.shadowRoot.querySelector("#loyFormBackdrop")?.classList.contains("open"))
           this._closeLoyaltyForm();
         else if(this.shadowRoot.querySelector("#loyBackdrop")?.classList.contains("open"))
           this._closeLoyaltyCheckout();
@@ -1476,6 +1828,61 @@ class SmartBasketCard extends HTMLElement{
     .loyImageResults button{border:0;border-radius:14px;padding:11px 13px;
       background:var(--secondary-background-color,#2c2c2e);color:inherit;
       font:700 13px inherit;text-align:left;cursor:pointer;word-break:break-all}
+    .goBtn:disabled{opacity:.6;cursor:default}
+    .shopBar{display:flex;gap:12px;align-items:center;margin-top:14px;
+      background:linear-gradient(135deg,rgba(255,193,7,.28),
+        var(--secondary-background-color,#2c2c2e));
+      border:1px solid rgba(255,193,7,.35);border-radius:20px;padding:12px 14px}
+    .shopAvatar{width:42px;height:42px;border-radius:50%;background:#ffc107;
+      display:grid;place-items:center;font-size:20px;flex:none}
+    .shopBar b{font-size:16px}
+    .shopBar .live{margin-left:auto;color:#69f0ae;font-size:12px;
+      font-weight:900;white-space:nowrap}
+    .cartProgress{margin-top:12px}
+    .progressTrack{height:8px;border-radius:99px;overflow:hidden;
+      background:var(--secondary-background-color,#343741)}
+    .progressTrack i{display:block;height:100%;width:0;background:#ffc107;
+      border-radius:99px;transition:width .25s ease}
+    .progressText{color:var(--secondary-text-color,#9aa3b2);font-size:13px;
+      text-align:right;margin-top:4px}
+    .section .n{background:var(--secondary-background-color,#2c2c2e);
+      color:var(--primary-text-color,#e8eaf0);border-radius:99px;
+      padding:2px 8px;font-size:12px}
+    .tile{position:relative}
+    .tile.inCart{background:var(--secondary-background-color,#2c2c2e)!important;
+      box-shadow:inset 0 0 0 2px #ffc107;
+      color:var(--primary-text-color,#e8eaf0)}
+    .tile.inCart .ico{filter:grayscale(.25)}
+    .tileCheck{position:absolute;top:6px;right:6px;width:23px;height:23px;
+      border-radius:50%;background:#ffc107;color:#111;display:grid;
+      place-items:center;font-weight:900;font-size:14px}
+    .cartNote{color:var(--secondary-text-color,#9aa3b2);font-size:13px;
+      line-height:1.45;margin:12px 2px 0}
+    .finishBar{position:sticky;bottom:12px;margin-top:20px;z-index:4}
+    .finishBtn{flex:1;width:100%;border:0;cursor:pointer;border-radius:999px;
+      padding:15px 10px;font-weight:900;font-size:15px;background:#ffc107;
+      color:#111;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+    .finishBtn:active{transform:scale(.98)}
+    .finishTitle{margin:0 0 8px;font-size:22px}
+    .finishText{color:var(--secondary-text-color,#aeb5c2);
+      line-height:1.45;margin:0}
+    .finishSummary{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;
+      margin:16px 0}
+    .finishSummary div{background:var(--secondary-background-color,#2c2c2e);
+      border-radius:16px;padding:13px 6px;text-align:center}
+    .finishSummary b{font-size:22px;display:block}
+    .finishSummary span{color:var(--secondary-text-color,#9aa3b2);
+      font-size:12px}
+    .finishActions{display:flex;gap:9px}
+    .finishActions button{flex:1;border:0;cursor:pointer;border-radius:999px;
+      padding:14px;font-weight:900;font-size:15px;
+      background:var(--secondary-background-color,#2c2c2e);color:inherit}
+    .finishActions .primary{background:#ffc107;color:#111}
+    .finishActions button:disabled{opacity:.55;cursor:default}
+    .finishCancelShopping{width:100%;margin-top:10px;border:0;
+      background:transparent;color:#ff8a7d;font-weight:700;font-size:13px;
+      padding:8px;cursor:pointer}
+    .finishCancelShopping:disabled{opacity:.55;cursor:default}
     .toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,80px);z-index:1000;
       background:#2c2c2e;color:#e8eaf0;font-weight:600;font-size:14px;padding:11px 18px;
       border-radius:999px;box-shadow:0 10px 30px rgba(0,0,0,.45);transition:transform .25s ease;
@@ -1484,8 +1891,14 @@ class SmartBasketCard extends HTMLElement{
     </style><ha-card>
     <div class="head"><div class="badge-icon">🛒</div>
       <div><h1 class="title">Smart Basket</h1><div class="sub">Lista della spesa</div></div>
-      <button class="goBtn" id="shoppingBtn" title="Avvisa che inizi la spesa"><span>🛍️</span> Inizia spesa</button>
+      <button class="goBtn" id="shoppingBtn" title="Inizia la spesa condivisa"><span>🛍️</span> Inizia spesa</button>
       <button class="shareBtn" id="shareBtn" aria-label="Condividi lista" title="Condividi"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="m8.6 10.6 6.8-4.2M8.6 13.4l6.8 4.2"></path></svg></button></div>
+    <div class="shopBar" id="shopBar" style="display:none">
+      <div class="shopAvatar">🛒</div><b>Spesa in corso</b>
+      <span class="live">● LIVE</span></div>
+    <div class="cartProgress" id="cartProgress" style="display:none">
+      <div class="progressTrack"><i id="cartProgressBar"></i></div>
+      <div class="progressText" id="cartProgressText"></div></div>
     <div class="addwrap"><div class="addbar">
       <input id="newItem" type="text" placeholder="Aggiungi elemento…" autocomplete="off">
       <button id="addBtn" title="Aggiungi">+</button></div>
@@ -1495,16 +1908,23 @@ class SmartBasketCard extends HTMLElement{
       <button class="barcodeBtn" id="openBarcode" title="Aggiungi da codice a barre">📷 Codice a barre</button>
       <button class="loyaltyBtn" id="openLoyalty" title="Carte fedeltà">💳 Carte fedeltà<span id="loyaltyBtnCount"></span></button>
     </div>
-    <div class="section">Da comprare <span class="n" id="activeCount"></span></div>
+    <div class="section"><span id="activeLabel">Da comprare</span> <span class="n" id="activeCount"></span></div>
     <div class="grid" id="activeGrid"></div>
+    <div id="cartSection" style="display:none">
+      <div class="section">🛒 Nel carrello <span class="n" id="cartCount"></span></div>
+      <div class="grid" id="cartGrid"></div>
+      <p class="cartNote">Tocca un articolo per metterlo nel carrello. Toccalo di nuovo per rimetterlo tra quelli da prendere. Non sparisce finché la spesa non è finita.</p>
+    </div>
     <div id="recurringSection" style="display:none">
       <div class="section">🔁 Ricorrenti</div>
       <div class="recList" id="recurringList"></div>
       <p class="recNote" id="recurringNote"></p>
     </div>
     <div id="doneSection">
-      <div class="section">Ultimi acquisti <span class="n" id="doneCount"></span></div>
+      <div class="section"><span id="doneLabel">Ultimi acquisti</span> <span class="n" id="doneCount"></span></div>
       <div class="grid" id="doneGrid"></div></div>
+    <div class="finishBar" id="finishBar" style="display:none">
+      <button class="finishBtn" id="finishBtn">Fine spesa</button></div>
     </ha-card>
     <div class="sheet" id="sheet"><div class="sheetInner">
       <div class="sheetHead"><button class="backBtn" id="closeCatalog">‹</button>
@@ -1691,6 +2111,23 @@ class SmartBasketCard extends HTMLElement{
         </div>
       </div>
     </div>
+    <div class="optBackdrop" id="finishBackdrop">
+      <div class="optSheet" role="dialog" aria-modal="true" aria-label="Fine spesa">
+        <div class="optGrab"></div>
+        <h2 class="finishTitle">Finire la spesa?</h2>
+        <p class="finishText">Gli articoli nel carrello diventano “presi”. Quelli ancora da prendere restano in lista per la prossima volta.</p>
+        <div class="finishSummary">
+          <div><b id="finishCartCount">0</b><span>nel carrello</span></div>
+          <div><b id="finishDoneCount">0</b><span>già presi</span></div>
+          <div><b id="finishTodoCount">0</b><span>restano in lista</span></div>
+        </div>
+        <div class="finishActions">
+          <button id="finishCancel">Annulla</button>
+          <button class="primary" id="finishConfirm">Fine spesa</button>
+        </div>
+        <button class="finishCancelShopping" id="finishCancelShopping">Annulla spesa senza completare nulla</button>
+      </div>
+    </div>
     <div class="toast"></div>`;
     const q=s=>this.shadowRoot.querySelector(s);
     const input=q("#newItem");
@@ -1716,25 +2153,15 @@ class SmartBasketCard extends HTMLElement{
         this._suppressCatClickUntil=Date.now()+450;
         this._changeCategory(dx<0?1:-1);}});
     catBody.addEventListener("pointercancel",()=>{swipe=null;});
-    q("#shoppingBtn").addEventListener("click",async()=>{
-      // Notifica HA configurabile, nessun default: notify_service (o
-      // notify_services, lista) es. "notify.mobile_app_telefono". Senza config il
-      // pulsante avvisa solo in card.
-      const raw=this._config.notify_services||this._config.notify_service;
-      const services=(Array.isArray(raw)?raw:raw?[raw]:[])
-        .map(v=>String(v).trim()).filter(Boolean)
-        .map(v=>v.includes(".")?v:"notify."+v);
-      if(!services.length){this._toast("🛍️ Inizia spesa: notifica non configurata");return;}
-      const n=this._active().length;
-      const data={title:"🛒 Inizia spesa",
-        message:n?`Vado a fare la spesa: ${n} articol${n===1?"o":"i"} in lista.`
-                 :"Vado a fare la spesa."};
-      if(this._config.notify_url)data.data={clickAction:this._config.notify_url,
-        url:this._config.notify_url};
-      try{for(const svc of services){const[domain,service]=svc.split(".",2);
-          await this._hass.callService(domain,service,data);}
-        this._toast("🛒 Notifica inviata: inizia la spesa");}
-      catch(e){this._toast("⚠️ "+((e&&e.message)||"Notifica non riuscita"));}});
+    q("#shoppingBtn").addEventListener("click",()=>this._startShopping());
+    q("#finishBtn")?.addEventListener("click",()=>this._openFinish());
+    q("#finishCancel")?.addEventListener("click",()=>this._closeFinish());
+    q("#finishConfirm")?.addEventListener("click",
+      ()=>this._confirmFinish());
+    q("#finishCancelShopping")?.addEventListener("click",
+      ()=>this._cancelShopping());
+    q("#finishBackdrop")?.addEventListener("click",e=>{
+      if(e.target===q("#finishBackdrop"))this._closeFinish();});
     q("#shareBtn").addEventListener("click",async()=>{
       const text="Lista della spesa:\n"+this._active().map(i=>"• "+i.summary).join("\n");
       try{if(navigator.share)await navigator.share({title:"Lista della spesa",text});
@@ -1746,6 +2173,8 @@ class SmartBasketCard extends HTMLElement{
     q("#loyDoneBtn")?.addEventListener("click",()=>this._closeLoyaltyCheckout());
   }
   disconnectedCallback(){
+    if(this._cartPollTimer){clearInterval(this._cartPollTimer);
+      this._cartPollTimer=null;}
     this._stopScan();this._stopLoyaltyScan();this._closeLoyaltyCheckout();
     if(this._loyaltyPreviewUrl)URL.revokeObjectURL(this._loyaltyPreviewUrl);
     if(this._bcPreviewUrl)URL.revokeObjectURL(this._bcPreviewUrl);
