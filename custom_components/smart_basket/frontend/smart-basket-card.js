@@ -1562,8 +1562,8 @@ class SmartBasketCard extends HTMLElement{
       border-radius:24px;color:var(--primary-text-color,#e8eaf0);padding:18px 16px 16px;box-sizing:border-box}
     button{font-family:inherit}
     .head{display:flex;align-items:center;gap:12px}
-    .badge-icon{width:44px;height:44px;border-radius:50%;flex:none;display:grid;place-items:center;
-      font-size:22px;background:rgba(255,193,7,.16)}
+    .badge-icon{width:44px;height:44px;border-radius:14px;flex:none;display:grid;place-items:center;
+      font-size:22px;background:#f4f6f8}.badge-icon svg{width:36px;height:36px;display:block}
     .title{margin:0;font-size:22px;font-weight:700}
     .sub{color:var(--secondary-text-color,#9aa3b2);font-size:13px}
     .count{margin-left:auto;flex:none;background:#ffc107;color:#1c1c1e;font-size:13px;
@@ -1910,7 +1910,7 @@ class SmartBasketCard extends HTMLElement{
       pointer-events:none;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
     .toast.show{transform:translate(-50%,0)}
     </style><ha-card>
-    <div class="head"><div class="badge-icon">🛒</div>
+    <div class="head"><div class="badge-icon"><svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="sb-grad" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0091c9"/><stop offset="1" stop-color="#673ab7"/></linearGradient></defs><path d="M34 43 C34 22 66 22 66 43" fill="none" stroke="url(#sb-grad)" stroke-width="9.5" stroke-linecap="round"/><path d="M18 45 H82" fill="none" stroke="#f5b301" stroke-width="9" stroke-linecap="round"/><path d="M25 51 L31 81 H69 L75 51" fill="none" stroke="url(#sb-grad)" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M38 66 Q44 60 50 66 T62 66" fill="none" stroke="url(#sb-grad)" stroke-width="7.5" opacity=".55" stroke-linecap="round"/></svg></div>
       <div><h1 class="title">Smart Basket</h1><div class="sub">Lista della spesa</div></div>
       <button class="goBtn" id="shoppingBtn" title="Inizia la spesa condivisa"><span>🛍️</span> Inizia spesa</button>
       <button class="shareBtn" id="shareBtn" aria-label="Condividi lista" title="Condividi"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><path d="m8.6 10.6 6.8-4.2M8.6 13.4l6.8 4.2"></path></svg></button></div>

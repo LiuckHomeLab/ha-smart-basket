@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="custom_components/smart_basket/brand/logo.png" alt="Smart Basket" width="520">
+</p>
+
 # Smart Basket
 
 Lista della spesa intelligente per Home Assistant: card a tessere su qualsiasi
