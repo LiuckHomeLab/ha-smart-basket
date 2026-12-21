@@ -106,16 +106,19 @@ class SmartBasketCard extends HTMLElement{
     this._cartFetching=false;this._cartBusy=false;this._finishBusy=false;
     this._cancelBusy=false;this._cancelArm=false;
     this._cartBackendGone=false;this._cartPendingToggles=0;
-    this._cartToggleSeq=0;this._cartToggleQueue=Promise.resolve();}
+    this._cartToggleSeq=0;this._cartToggleQueue=Promise.resolve();
+    this._settingsLoaded=false;this._settingsPromise=null;}
   setConfig(config){this._config={...(config||{})};this._built=false;this._items=null;
     this._sig=null;this._assocLoaded=false;this._historyLoaded=false;
     this._loyaltyLoaded=false;this._cartSession=null;
     this._cartSessionLoaded=false;this._cartBackendGone=false;
+    this._settingsLoaded=false;this._settingsPromise=null;
     this._render();this._fetch();this._loadAssociations();this._loadHistory();
     this._loadLoyalty();this._ensureCartPoll();
     if(this._hass&&this._config.entity){this._cartSessionLoaded=true;
       void this._refreshCartSession();}}
   set hass(hass){this._hass=hass;
+    if(!this._settingsLoaded)void this._loadSettings().then(()=>this._fetch());
     this._ensureCartPoll();
     if(this._config?.entity&&!this._cartSessionLoaded){
       this._cartSessionLoaded=true;void this._refreshCartSession();}
@@ -129,8 +132,26 @@ class SmartBasketCard extends HTMLElement{
     if(this._hass&&this._config?.entity)void this._refreshCartSession();}
   getCardSize(){return 8;}
   getGridOptions(){return{columns:12,min_columns:6,rows:"auto"};}
+  async _loadSettings(){
+    // Impostazioni salvate da Habix nell'integrazione: vincono sulla
+    // configurazione di plancia, che resta il fallback finché da Habix
+    // non si salva nulla.
+    if(this._settingsLoaded||!this._hass)return;
+    if(!this._settingsPromise){
+      this._settingsPromise=this._hass.callWS({type:"smart_basket/settings/get"})
+        .then(resp=>{const settings=(resp&&resp.settings)||{};
+          if(Object.keys(settings).length){
+            this._config={...this._config,...settings};
+            this._sig=null;this._items=null;this._seen=null;
+            this._cartSessionLoaded=false;}})
+        .catch(()=>{})
+        .finally(()=>{this._settingsLoaded=true;});}
+    await this._settingsPromise;
+  }
   async _fetch(){
-    if(!this._hass||this._fetching)return; if(!this._config.entity){this._items=[];this._err="Configura entity con una lista todo.*";this._render();return;} this._fetching=true;
+    if(!this._hass||this._fetching)return;
+    if(!this._settingsLoaded){await this._loadSettings();
+      if(!this._hass||this._fetching)return;} if(!this._config.entity){this._items=[];this._err="Configura entity con una lista todo.*";this._render();return;} this._fetching=true;
     try{
       const r=await this._hass.callWS({type:"call_service",domain:"todo",service:"get_items",
         service_data:{status:["needs_action","completed"]},

@@ -11,6 +11,7 @@ Comandi (prefisso ``smart_basket/``):
 - shopping_history/get|record
 - shopping_barcode/set|delete
 - loyalty_cards/get|set|delete (``card_id``, mai ``id``: riservato da HA)
+- settings/get (opzioni integrazione per la card, impostate da Habix)
 - shopping_cart/get|start|toggle|finish|cancel (sessione carrello condivisa
   per entity_id todo.*; finish chiude la sessione e restituisce gli
   articoli nel carrello da completare nella lista, cancel la scarta)
@@ -511,6 +512,27 @@ _CART_ITEM_SCHEMA = vol.Schema(
     },
     extra=vol.ALLOW_EXTRA,  # la card può passare l'item todo così com'è
 )
+SETTINGS_KEYS = (
+    "entity", "title", "show_completed", "show_recurring", "show_forecast",
+    "recurring_limit", "show_barcode", "barcode_lookup", "show_loyalty",
+    "notify_service", "notify_services", "notify_url",
+)
+
+
+async def _settings_get(hass, connection, msg):
+    """Opzioni della card salvate nell'integrazione (pagina Habix).
+
+    Solo chiavi di configurazione, nessun dato personale: la card le
+    applica sopra la configurazione di plancia, che resta il fallback
+    finché da Habix non si salva nulla.
+    """
+    entries = hass.config_entries.async_entries(DOMAIN)
+    options = dict(entries[0].options) if entries else {}
+    connection.send_result(msg["id"], {
+        "settings": {k: options[k] for k in SETTINGS_KEYS if k in options},
+    })
+
+
 _CART_COMMANDS = (
     ("shopping_cart/get", {vol.Required("entity_id"): str}, _cart_get),
     (
@@ -549,6 +571,10 @@ def async_register_websocket(hass: HomeAssistant) -> None:
                 {vol.Required("type"): f"{prefix}/{suffix}", **schema}
             )(websocket_api.async_response(handler))
             websocket_api.async_register_command(hass, command)
+    settings_command = websocket_api.websocket_command(
+        {vol.Required("type"): "smart_basket/settings/get"}
+    )(websocket_api.async_response(_settings_get))
+    websocket_api.async_register_command(hass, settings_command)
     for suffix, schema, handler in _CART_COMMANDS:
         command = websocket_api.websocket_command(
             {vol.Required("type"): f"smart_basket/{suffix}", **schema}
