@@ -4,60 +4,69 @@
 
 # Smart Basket
 
-Lista della spesa intelligente per Home Assistant: card a tessere su qualsiasi
-entità `todo.*`, catalogo italiano per categorie, suggerimenti ricorrenti con
-previsione di esaurimento dichiarata, codice a barre e carte fedeltà con
-permessi famiglia/personale applicati lato server.
+Lista della spesa intelligente per Home Assistant, su qualsiasi entità
+`todo.*`: card a tessere colorate con catalogo italiano, sessione «spesa in
+corso» condivisa tra telefoni, suggerimenti ricorrenti con previsione di
+esaurimento dichiarata, codice a barre e carte fedeltà con permessi
+famiglia/personale applicati lato server.
 
-![Card Smart Basket](docs/smart-basket-card.png)
+![Card Smart Basket con spesa in corso](docs/smart-basket-card.png)
+
+*Screenshot con dati di esempio.*
 
 ## Funzioni
 
-- **Card `custom:smart-basket-card`**: tessere colorate con icona per articolo,
+- **Card `custom:smart-basket-card`**: tessere con icona per articolo;
   tocco = comprato/rimetti in lista, pressione lunga = quantità, nota,
-  categoria/icona associabili ed elimina con conferma in due tocchi. Il
-  selettore icona prodotto mostra massimo 6 consigliate pertinenti e gruppi
-  per categoria in una griglia fissa da 18 icone per pagina, senza
-  inserimento testuale di emoji.
-- **Catalogo**: 486 articoli italiani in 13 categorie, ricerca, indice A–Z,
-  swipe orizzontale per cambiare categoria, prodotti personalizzati con icona
-  prevista e associazioni persistenti lato HA (valgono su tutti i telefoni).
-  Nomi/categorie derivano dal catalogo italiano dell'app Bring; icone nostre,
-  nessun artwork Bring.
-- **Ricorrenti e previsione**: solo dagli acquisti osservati dalla card
-  (timestamp del server). Con meno di 3 acquisti nessuna data inventata:
-  confidenza dichiarata in card.
-- **Codice a barre**: scansione camera solo dove il browser/WebView espone
-  davvero `BarcodeDetector` + camera in HTTPS; import foto/screenshot dove
-  supportato; altrove inserimento manuale dichiarato. Associazioni
-  codice→prodotto lato HA. Ricerca online Open Food Facts solo opt-in
-  (`barcode_lookup: true`, invia solo il codice).
-- **Carte fedeltà**: sezione dedicata, griglia colorata, icone
-  preselezionabili, scansione/import/manuale, vista cassa con barcode
-  (Code 128, EAN-13/EAN-8/UPC-A) e QR generati localmente. Visibilità
-  **famiglia** (utenti autenticati) o **personale** (solo proprietario,
-  controllo lato server: nemmeno un amministratore le legge da questi
-  comandi). Nessun mirror `localStorage` dei codici, nessuna carta di default.
-- **Editor visivo** con copia/incolla JSON e annulla/ripeti.
-- **Spesa in corso**: "Inizia spesa" avvia una sessione condivisa sulla
-  lista (e invia la notifica HA configurabile, nessun destinatario di
+  categoria/icona associabili ed elimina con conferma in due tocchi.
+- **Spesa in corso**: «Inizia spesa» avvia una sessione condivisa sulla lista
+  (con notifica Home Assistant configurabile, nessun destinatario di
   default). Gli articoli toccati vanno **Nel carrello** senza sparire;
   sezioni Da prendere / Nel carrello / Già presi con avanzamento. **Fine
   spesa** completa solo gli articoli nel carrello e li registra nello
   storico; gli altri restano in lista.
+- **Catalogo italiano**: 486 articoli in 13 categorie, ricerca, indice A–Z,
+  swipe orizzontale per cambiare categoria, prodotti personalizzati con icona
+  prevista e associazioni persistenti lato Home Assistant (valgono su tutti i
+  telefoni). Nomi e categorie derivano dal catalogo italiano dell'app Bring;
+  icone nostre, nessun artwork Bring.
+- **Ricorrenti e previsione**: solo dagli acquisti osservati dalla card, con
+  timestamp del server. Con meno di 3 acquisti nessuna data inventata: la
+  confidenza è dichiarata in card.
+- **Codice a barre**: scansione con camera solo dove il browser/WebView
+  espone davvero `BarcodeDetector` e camera in HTTPS; import di
+  foto/screenshot dove supportato; altrove inserimento manuale dichiarato.
+  Le associazioni codice→prodotto sono salvate lato Home Assistant. La
+  ricerca online su Open Food Facts è solo opt-in (`barcode_lookup: true`,
+  invia solo il codice).
+- **Carte fedeltà**: sezione dedicata con griglia colorata, icone
+  preselezionabili, scansione/import/manuale e vista cassa con barcode
+  (Code 128, EAN-13/EAN-8/UPC-A) e QR generati localmente. Visibilità
+  **famiglia** (utenti autenticati) o **personale** (solo proprietario,
+  controllo lato server: nemmeno un amministratore le legge da questi
+  comandi). Nessuna carta di default e nessun mirror `localStorage` dei
+  codici.
+- **Editor visivo** con copia/incolla JSON e annulla/ripeti.
 
 ## Installazione
 
-Tramite HACS/Marketplace come repository personalizzato
-`LiuckHomeLab/ha-smart-basket` (categoria integrazione), poi
-**Impostazioni → Dispositivi e servizi → Aggiungi integrazione → Smart Basket**.
+**Marketplace / HACS** (repository personalizzato):
+
+1. Aggiungi `LiuckHomeLab/ha-smart-basket` come repository personalizzato,
+   categoria **Integrazione**, e installa **Smart Basket**.
+2. Riavvia Home Assistant.
+3. **Impostazioni → Dispositivi e servizi → Aggiungi integrazione →
+   Smart Basket**.
+
+**Manuale**: copia `custom_components/smart_basket` in
+`config/custom_components/`, riavvia e aggiungi l'integrazione come sopra.
 
 ## Configurazione card
 
 ```yaml
 type: custom:smart-basket-card
 entity: todo.lista_spesa   # obbligatoria: nessuna lista di default
-# title: Spesa
+title: Spesa
 # show_completed: true
 # show_recurring: true
 # recurring_limit: 8
@@ -70,45 +79,33 @@ entity: todo.lista_spesa   # obbligatoria: nessuna lista di default
 # notify_url: /lista-spesa/spesa
 ```
 
-## Migrazione da Jarvis Cards
-
-Smart Basket nasce scorporando shopping e carte fedeltà da Jarvis Cards.
-
-- Al primo setup, se esiste lo Store legacy
-  `jarvis_cards.shopping_associations`, associazioni, storico, barcode e
-  carte fedeltà vengono importati una tantum nello Store
-  `smart_basket.data`. Lo Store legacy **non viene modificato né cancellato**
-  (rollback possibile); in caso di conflitto vince il dato Smart Basket e lo
-  storico viene unito per timestamp. Un marcatore impedisce reimportazioni:
-  le cancellazioni in Smart Basket non riemergono.
-- La card registra anche l'alias legacy `custom:jarvis-shopping-card` e
-  l'editor `jarvis-shopping-card-editor`, e i comandi websocket legacy
-  `jarvis_cards/*` puntano allo Store Smart Basket: una dashboard esistente
-  continua a funzionare e a scrivere nei dati nuovi.
-- Limite di coesistenza: se Jarvis Cards (con la sua copia shopping) è già
-  caricata nella pagina, il tag `jarvis-shopping-card` resta il suo finché la
-  pagina non viene ricaricata dopo averla aggiornata/rimossa; allo stesso modo
-  un reload di Jarvis Cards può ri-registrare i suoi handler websocket legacy.
-  Percorso consigliato: installa Smart Basket, passa la dashboard a
-  `custom:smart-basket-card`, ricarica la pagina, poi aggiorna Jarvis Cards
-  alla versione senza shopping.
-- Mirror `localStorage` associazioni/storico scritti sia con chiavi
-  `smart-basket-*` sia legacy `jarvis-shopping-*` per rollback; le chiavi
-  legacy vengono anche lette. I codici fedeltà non hanno mirror locale.
-
 ## Privacy e permessi
 
-- Dati nello Store HA dell'integrazione, websocket autenticato e validato
-  lato server. Nessun default personale: Store vuoto, nessuna lista, nessun
-  destinatario notifica, nessuna carta.
-- Carte personali: solo proprietario. Carte famiglia: lettura/modifica utenti
-  autenticati, eliminazione creatore o admin, privatizzazione solo
-  creatore/admin.
+- Dati nello Store di Home Assistant dell'integrazione, websocket
+  autenticato e validato lato server. Nessun default personale: Store vuoto,
+  nessuna lista, nessun destinatario notifica, nessuna carta.
+- Carte personali: solo proprietario. Carte famiglia: lettura/modifica per
+  gli utenti autenticati, eliminazione per creatore o amministratore,
+  privatizzazione solo per creatore/amministratore.
 - Ricerca barcode online disattivata di default.
 
-## Sviluppo
+## Migrazione da Habix Cards
 
-```bash
-python3 -m unittest discover -s tests
-node --test "tests/js/*.test.mjs"
-```
+La lista della spesa non fa più parte di Habix Cards. Al primo setup, se
+esiste lo Store legacy `jarvis_cards.shopping_associations`, associazioni,
+storico, barcode e carte fedeltà vengono importati una tantum nello Store
+Smart Basket senza modificare né cancellare lo Store legacy (rollback
+possibile); un marcatore impedisce reimportazioni. La card registra anche
+l'alias legacy `custom:jarvis-shopping-card`, così una plancia esistente
+continua a funzionare: il percorso consigliato è installare Smart Basket,
+passare la plancia a `custom:smart-basket-card`, ricaricare la pagina e poi
+aggiornare Habix Cards.
+
+## Limiti
+
+- La scansione con camera dipende da browser/WebView e HTTPS: dove
+  `BarcodeDetector` o la camera non sono disponibili, la card lo dichiara e
+  resta l'inserimento manuale o l'import di un'immagine dove supportato.
+- La previsione di esaurimento usa solo gli acquisti segnati comprati in
+  questa card: quelli segnati altrove non hanno data e non vengono
+  retrodatati.
