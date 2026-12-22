@@ -236,42 +236,43 @@ class SmartBasketCardEditor extends SBBase {
     const schema = SB_SCHEMAS[this._schemaKey];
     this.shadowRoot.innerHTML = `<style>
       :host{display:block;box-sizing:border-box}
-      .note{border-left:3px solid #ffb340;background:rgba(255,179,64,.10);
+      .note{border-left:3px solid #fbbf24;background:rgba(251,191,36,.10);
         border-radius:0 14px 14px 0;padding:10px 12px;margin:0 0 14px;
-        font-size:13px;line-height:1.45;color:var(--primary-text-color,#e8eaf0)}
+        font-size:13px;line-height:1.45;color:var(--primary-text-color,#f5f5f5)}
       .tools{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}
       .tools button{border:0;cursor:pointer;border-radius:999px;
         padding:9px 14px;font:inherit;font-size:13px;font-weight:700;
-        background:var(--secondary-background-color,#2c2c2e);
-        color:var(--primary-text-color,#e8eaf0)}
+        background:var(--secondary-background-color,#232527);
+        color:var(--primary-text-color,#f5f5f5)}
       .tools button:active{transform:scale(.96)}
       .tools button:disabled{opacity:.4;cursor:default;transform:none}
-      .tools button.primary{background:#ffc107;color:#1c1c1e}
+      .tools button.primary{background:linear-gradient(120deg,#1f4e5f,#2f4f74 55%,#4b3f6e);color:#fff}
       .status{min-height:18px;font-size:13px;margin:0 2px 12px;
-        color:var(--secondary-text-color,#9aa3b2)}
+        color:var(--secondary-text-color,#a8adb3)}
       .paste{margin:0 0 14px}
       .paste textarea{width:100%;box-sizing:border-box;min-height:130px;
-        border:1px solid var(--divider-color,#3a3f4a);border-radius:14px;
+        border:1px solid var(--divider-color,rgba(255,255,255,.09));border-radius:12px;
         padding:11px 12px;font:12.5px ui-monospace,Menlo,Consolas,monospace;
-        background:var(--secondary-background-color,#24272f);
-        color:var(--primary-text-color,#e8eaf0);resize:vertical}
+        background:#141516;
+        color:var(--primary-text-color,#f5f5f5);resize:vertical}
       .paste .row{display:flex;gap:8px;margin-top:8px}
       .paste .row button{border:0;cursor:pointer;border-radius:999px;
         padding:9px 16px;font:inherit;font-size:13px;font-weight:700;
-        background:var(--secondary-background-color,#2c2c2e);
-        color:var(--primary-text-color,#e8eaf0)}
-      .paste .row button.primary{background:#ffc107;color:#1c1c1e}
+        background:var(--secondary-background-color,#232527);
+        color:var(--primary-text-color,#f5f5f5)}
+      .paste .row button.primary{background:linear-gradient(120deg,#1f4e5f,#2f4f74 55%,#4b3f6e);color:#fff}
       .field{margin:0 0 12px}
       .field label{display:block;font-size:13px;font-weight:600;margin:0 0 5px;
-        color:var(--primary-text-color,#e8eaf0)}
+        color:var(--primary-text-color,#f5f5f5)}
       .field input[type=text],.field input[type=number],.field select{
-        width:100%;box-sizing:border-box;border:1px solid var(--divider-color,#3a3f4a);
+        width:100%;box-sizing:border-box;border:1px solid var(--divider-color,rgba(255,255,255,.09));
         border-radius:12px;padding:10px 12px;font:inherit;font-size:14px;
-        background:var(--secondary-background-color,#24272f);
-        color:var(--primary-text-color,#e8eaf0)}
+        background:#141516;
+        color:var(--primary-text-color,#f5f5f5)}
       .field.check{display:flex;align-items:center;gap:10px}
       .field.check label{margin:0}
-      .field.check input{width:20px;height:20px;accent-color:#ffb340;flex:none}
+      .field.check input{width:20px;height:20px;accent-color:#2f5f73;flex:none}
+      .paste textarea:focus,.field input:focus,.field select:focus{border-color:#4a7d8f;outline:none}
     </style>
     <div class="tools" role="toolbar" aria-label="Configurazione">
       <button type="button" id="sbUndo" ${this._history.undo.length ? "" : "disabled"}>↩️ Annulla modifica</button>
