@@ -101,6 +101,10 @@ continua a funzionare: il percorso consigliato è installare Smart Basket,
 passare la plancia a `custom:smart-basket-card`, ricaricare la pagina e poi
 aggiornare Habix Cards.
 
+## API interna Habix
+
+Per il widget Habix Shortcuts l'integrazione espone in processo `hass.data["smart_basket"]["phone_api"]` (`async_summary`, `async_suggestions`, `async_add`): usa lista/titolo dalle opzioni dell'integrazione (`entity`/`title`), lo stesso storico della card e nessun servizio o comando websocket nuovo. Senza lista configurata dichiara `available=False` invece di usare un default.
+
 ## Limiti
 
 - La scansione con camera dipende da browser/WebView e HTTPS: dove
