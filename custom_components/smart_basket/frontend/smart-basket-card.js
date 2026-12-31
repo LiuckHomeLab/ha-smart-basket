@@ -1592,12 +1592,12 @@ class SmartBasketCard extends HTMLElement{
       background:transparent;color:inherit;padding:11px 16px;font-size:15px;text-align:left}
     #suggest button:active{background:rgba(255,255,255,.08)}
     #suggest small{margin-left:auto;color:var(--secondary-text-color,#a8adb3);font-size:12px}
-    .catalogBtn{width:100%;margin-top:10px;border:0;cursor:pointer;border-radius:999px;padding:12px;
-      font-weight:700;font-size:14px;background:var(--secondary-background-color,#232527);color:inherit}
+    .catalogBtn{width:100%;margin-top:10px;cursor:pointer;border-radius:999px;padding:12px;
+      font-weight:700;font-size:14px;background:color-mix(in srgb,var(--primary-text-color,#f5f5f5) 11%,transparent);border:1px solid var(--divider-color,rgba(255,255,255,.12));color:inherit}
     .actionRow{display:flex;gap:9px}
     .actionRow .catalogBtn{flex:1;width:auto}
-    .barcodeBtn{margin-top:10px;border:0;cursor:pointer;border-radius:999px;padding:12px 16px;
-      font-weight:700;font-size:14px;background:var(--secondary-background-color,#232527);
+    .barcodeBtn{margin-top:10px;cursor:pointer;border-radius:999px;padding:12px 16px;
+      font-weight:700;font-size:14px;background:color-mix(in srgb,var(--primary-text-color,#f5f5f5) 11%,transparent);border:1px solid var(--divider-color,rgba(255,255,255,.12));
       color:inherit;white-space:nowrap}
     .barcodeBtn:active,.catalogBtn:active{transform:scale(.97)}
     .recList{display:flex;flex-direction:column;gap:8px}
@@ -1768,9 +1768,9 @@ class SmartBasketCard extends HTMLElement{
     @media(max-width:380px){.optActions button{padding:12px 11px;font-size:14px}
       .optSave{min-width:88px}.optRow{grid-template-columns:88px 1fr}}
 
-    .actionRow .loyaltyBtn{margin-top:10px;border:0;cursor:pointer;
+    .actionRow .loyaltyBtn{margin-top:10px;cursor:pointer;
       border-radius:999px;padding:12px 10px;font-weight:700;font-size:13px;
-      background:var(--secondary-background-color,#232527);color:inherit;white-space:nowrap}
+      background:color-mix(in srgb,var(--primary-text-color,#f5f5f5) 11%,transparent);border:1px solid var(--divider-color,rgba(255,255,255,.12));color:inherit;white-space:nowrap}
     .actionRow .loyaltyBtn:active{transform:scale(.97)}
     @media(max-width:430px){.actionRow{flex-wrap:wrap}
       .actionRow .catalogBtn{flex:1 1 42%}.actionRow .barcodeBtn{flex:1 1 42%}
